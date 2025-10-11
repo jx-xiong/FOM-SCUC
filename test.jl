@@ -124,9 +124,6 @@ function main()
     end
     ori_is = HPRUC.read_benchmark(fstt, scale=scale)
 
-    return
-
-
     ########## constructing the model and solve using HPRUC.optimize!
     ori_model1 = HPRUC.build_model(
         instance=ori_is,
