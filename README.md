@@ -1,4 +1,4 @@
-# FOM SF for SCUC
+# Successive fixing for SCUC using first-order methods.
 This repo is mainly developed as an extension of the UnitCommitment.jl [1],[2]
 
 ## Setup
