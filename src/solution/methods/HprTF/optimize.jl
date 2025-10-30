@@ -264,11 +264,15 @@ end
 
 
 function optimize!(model::JuMP.Model, method::HprTF.Method)::Tuple{Float64,Float64,Float64, Float64, Float64, Float64}
-    if !occursin("Gurobi", JuMP.solver_name(model))
+    if !occursin("Gurobi", JuMP.solver_name(model)) && !occursin("COPT", JuMP.solver_name(model))
         method.two_phase_gap = false
     end
     function set_gap(gap)
-        JuMP.set_optimizer_attribute(model, "MIPGap", gap)
+        if occursin("Gurobi", JuMP.solver_name(model))
+            JuMP.set_optimizer_attribute(model, "MIPGap", gap)
+        elseif occursin("COPT", JuMP.solver_name(model))
+            JuMP.set_optimizer_attribute(model, "RelGap", gap)
+        end
         @info @sprintf("MIP gap tolerance set to %f", gap)
     end
     initial_time = time()

@@ -4,8 +4,10 @@ using HPRUC
 using JuMP
 using JSON
 using Gurobi
+using COPT
 using HPRLP
 using PyCall
+using OrderedCollections
 
 import HPRUC:
     Formulation,
@@ -80,7 +82,7 @@ function main()
     println("Finished loading args")
 
 
-    date = "2017-11-04"
+    date = "2017-01-01"
 
     ######################## run a simple instance for warm up 
     if use_fom
@@ -127,7 +129,8 @@ function main()
     ########## constructing the model and solve using HPRUC.optimize!
     ori_model1 = HPRUC.build_model(
         instance=ori_is,
-        optimizer=Gurobi.Optimizer,
+        # optimizer=Gurobi.Optimizer,
+        optimizer=COPT.Optimizer,
         variable_names = true,
         formulation = Formulation(
             # pwl_costs = KnuOstWat2018.PwlCosts(),
@@ -138,9 +141,18 @@ function main()
     )
     ori_model1[:dataset_name] = dataset_name
 
+    println(JuMP.solver_name(ori_model1))
+
     @info "Time window: $(ori_model1[:instance].time)"
-    JuMP.set_optimizer_attribute(ori_model1, "OutputFlag", 1)
-    JuMP.set_optimizer_attribute(ori_model1, "Threads", nthreads)
+    if occursin("Gurobi", JuMP.solver_name(ori_model1))
+        @info "Using Gurobi optimizer"
+        JuMP.set_optimizer_attribute(ori_model1, "OutputFlag", 1)
+        JuMP.set_optimizer_attribute(ori_model1, "Threads", nthreads)
+    elseif occursin("COPT", JuMP.solver_name(ori_model1))
+        @info "Using COPT optimizer"
+        JuMP.set_optimizer_attribute(ori_model1, "Logging", 1)
+        JuMP.set_optimizer_attribute(ori_model1, "Threads", nthreads)
+    end
     println(ori_model1[:instance].time)
 
     total_time = @elapsed begin
@@ -151,7 +163,51 @@ function main()
                 ))
     end
 
-    constructive_obj = objective_value(ori_model1) * ori_model1[:instance].scenarios[1].obj_scale
+    solution_map = OrderedDict()
+    # get objective value and validate
+    sc = ori_model1[:instance].scenarios[1]
+    for g in sc.thermal_units
+        for t in 1:ori_model1[:instance].time
+            solution_map["is_on[$(g.name),$(t)]"] = value(ori_model1[:is_on][g.name, t])
+        end
+    end
+    for l in sc.lines
+        for t in 1:ori_model1[:instance].time
+            solution_map["overflow[$(sc.name),$(l.name),$(t)]"] = value(ori_model1[:overflow][sc.name, l.name, t])
+        end
+    end
+    for g in sc.thermal_units
+        S = length(g.startup_categories)
+        for t in 1:ori_model1[:instance].time
+            for s in 1:S
+                solution_map["startup[$(g.name),$(t),$(s)]"] = value(ori_model1[:startup][g.name, t, s])
+            end
+        end
+    end
+    for g in sc.thermal_units
+        K = length(g.cost_segments)
+        for t in 1:ori_model1[:instance].time
+            for k in 1:K
+                solution_map["segprod[$(sc.name),$(g.name),$(t),$(k)]"] = value(ori_model1[:segprod][sc.name, g.name, t, k])
+            end
+        end
+    end
+    for b in sc.buses
+        for t in 1:ori_model1[:instance].time
+            solution_map["curtail[$(sc.name),$(b.name),$(t)]"] = value(ori_model1[:curtail][sc.name, b.name, t])
+        end
+    end
+
+    obj_fun = objective_function(ori_model1)
+    obj_variables = keys(obj_fun.terms)
+    obj_self = 0.0
+    for v in obj_variables
+        obj_self += coefficient(obj_fun, v) * solution_map[name(v)]
+    end
+    obj_self += obj_fun.constant
+
+    # constructive_obj = objective_value(ori_model1) * ori_model1[:instance].scenarios[1].obj_scale
+    constructive_obj = obj_self * ori_model1[:instance].scenarios[1].obj_scale
     solution_starting = HPRUC.solution(ori_model1)
     sol_feas1 = HPRUC.validate(ori_is, solution_starting)
 
