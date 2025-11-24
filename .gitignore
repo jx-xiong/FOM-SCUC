@@ -45,3 +45,5 @@ notebooks
 *.mps
 logs/*
 *.txt
+*.h5
+*.jld2

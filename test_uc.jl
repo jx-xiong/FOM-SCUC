@@ -1,7 +1,7 @@
 push!(LOAD_PATH, joinpath(@__DIR__, ".", "src"))
 using HPRUC
 
-using UnitCommitment
+# using HPRUC
 
 using Gurobi
 using JuMP
@@ -53,54 +53,87 @@ function main()
     else
         subhour = false
     end
+
+    if haskey(parsed, "extend")
+        extend = true
+        @info "Setting extend to $(extend)"
+    else
+        extend = false
+    end
+
+    if haskey(parsed, "days")
+        days = parse(Int, parsed["days"])
+        @info "Setting days to $(days)"
+    else
+        days = 4
+    end
     
     println("Finished loading args")
-    date = "2017-11-04"
+    date = "2017-11-10"
     if subhour
         fstt = "matpower/$(dataset_name)/" * date
-        ori_is = HPRUC.read_benchmark(fstt)
-        run(`python /data1/jxxiong/hpr_uc.jl/instances/matpower_subhour/dataset_transformer.py --dataset $(dataset_name) --interpolate`, wait=true)
+        ori_is = HPRUC.read_benchmark(fstt, scale=false)
+        run(`python ./instances/matpower_subhour/dataset_transformer.py --dataset $(dataset_name) --interpolate`, wait=true)
         fstt = "matpower_subhour/$(dataset_name)/" * date
         gap_limit = 1e-2
-        two_phase_gap = false
+        two_phase_gap = true
+    elseif extend
+        fstt = "matpower/$(dataset_name)/" * date
+        ori_is = HPRUC.read_benchmark(fstt, scale=false)
+        run(`python ./instances/matpower_extend/matpower_extend.py --instance $(dataset_name) --days $(days)`, wait=true)
+        fstt = "matpower_extend/$(dataset_name)/" * date
+        gap_limit = 1e-2
+        two_phase_gap = true
     else
         fstt = "matpower/$(dataset_name)/" * date
-        gap_limit = 1e-3
+        gap_limit = 1e-2
         two_phase_gap = true
     end
-    ori_is = UnitCommitment.read_benchmark(fstt,)
+    ori_is = HPRUC.read_benchmark(fstt, scale=false)
 
 
-    ########## constructing the model and solve using UnitCommitment.optimize!
-    ori_model1 = UnitCommitment.build_model(
+    ########## constructing the model and solve using HPRUC.optimize!
+    ori_model1 = HPRUC.build_model(
         instance=ori_is,
         optimizer=Gurobi.Optimizer,
-        formulation = UnitCommitment.Formulation(
-            # pwl_costs = UnitCommitment.KnuOstWat2018.PwlCosts(),
-            pwl_costs = UnitCommitment.Gar1962.PwlCosts(),
-            ramping = UnitCommitment.DamKucRajAta2016.Ramping(),
+        formulation = HPRUC.Formulation(
+            pwl_costs = HPRUC.KnuOstWat2018.PwlCosts(),
+            ramping = HPRUC.DamKucRajAta2016.Ramping(),
         ),
+        use_fom=false,
     )
     @info "Time window: $(ori_model1[:instance].time)"
     JuMP.set_optimizer_attribute(ori_model1, "OutputFlag", 1)
     JuMP.set_optimizer_attribute(ori_model1, "Threads", nthreads)
 
-    total_time = @elapsed begin 
+    constructive_obj = 0.0
+    total_time = 0.0
+    sol_feas1 = false
+    try
+        total_time = @elapsed begin 
+            
+            HPRUC.optimize!(ori_model1,
+                HPRUC.XavQiuWanThi2019.Method(time_limit=7200.0, 
+                        gap_limit=gap_limit, 
+                        two_phase_gap=two_phase_gap,
+                        max_violations_per_line=2,
+                        max_violations_per_period=50,
+                        ))
+        end
         
-        UnitCommitment.optimize!(ori_model1,
-            UnitCommitment.XavQiuWanThi2019.Method(time_limit=3600.0, 
-                    gap_limit=gap_limit, 
-                    two_phase_gap=two_phase_gap,
-                    ))
+        constructive_obj = objective_value(ori_model1)
+        solution_starting = HPRUC.solution(ori_model1)
+        sol_feas1 = HPRUC.validate(ori_is, solution_starting)
+        
+        printstyled("----------UC--------------\n")
+        printstyled("  First obj: $(constructive_obj)\n"; color=:red)
+
+    catch e
+        println("Error during optimization: $e")
+        constructive_obj = 0.0
+        total_time = 0.0
+        sol_feas1 = false
     end
-
-    constructive_obj = objective_value(ori_model1)
-    solution_starting = UnitCommitment.solution(ori_model1)
-    sol_feas1 = UnitCommitment.validate(ori_is, solution_starting)
-
-    
-    printstyled("----------UC--------------\n")
-    printstyled("  First obj: $(constructive_obj)\n"; color=:red)
 
     K = Threads.nthreads()
     open("uc_res.txt","a") do file
