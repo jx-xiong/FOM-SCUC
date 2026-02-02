@@ -80,7 +80,7 @@ function main()
     println("Finished loading args")
 
 
-    date = "2017-11-04"
+    date = "2017-01-01"
 
     ######################## run a simple instance for warm up 
     if use_fom
