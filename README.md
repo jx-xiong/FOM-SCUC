@@ -1,4 +1,8 @@
 # Successive fixing for SCUC using first-order methods.
+Official repo for the paper: https://www.sciencedirect.com/science/article/abs/pii/S0378779626007078, https://pscc.epfl.ch/modules/request.php?module=oc_program&action=summary.php&id=681
+
+
+
 This repo is mainly developed as an extension of the UnitCommitment.jl [1],[2]
 
 ## Setup
